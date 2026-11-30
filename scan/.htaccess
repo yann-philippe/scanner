@@ -1,0 +1,71 @@
+# FLOWIM Scan - durcissement Apache
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+ServerSignature Off
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # HTTPS obligatoire
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+  # Dossiers privés : 404 (on ne confirme même pas leur existence)
+  RewriteRule ^(private|lib|OUTPUT)(/|$) - [R=404,L]
+  # Fichiers cachés, sauvegardes, sources
+  RewriteRule (^|/)\. - [R=404,L]
+  RewriteRule \.(bak|old|orig|swp|tmp|log|enc|md|ini|lock|sql|zip)$ - [R=404,L]
+</IfModule>
+
+# Seuls ces fichiers PHP sont exécutables depuis le web
+<FilesMatch "\.php$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+</FilesMatch>
+<FilesMatch "^(index|api|oauth)\.php$">
+  <IfModule mod_authz_core.c>
+    Require all granted
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType application/manifest+json .webmanifest
+  AddType text/javascript .js .mjs
+  AddType application/octet-stream .ort .onnx .data
+  # traineddata.gz servi tel quel (décompressé par l'app)
+  RemoveEncoding .gz
+  AddType application/octet-stream .gz
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always unset X-Powered-By
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set X-Frame-Options "DENY"
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+  Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+
+  # Ressources statiques (assets, vendor) : cache long, versionné par ?v=
+  <FilesMatch "\.(js|css|png|svg|wasm|gz|ort|onnx|data|webmanifest)$">
+    Header set Cache-Control "public, max-age=2592000"
+    Header set Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://huggingface.co https://*.hf.co; img-src 'self' blob: data:; style-src 'self'; frame-ancestors 'none'"
+  </FilesMatch>
+  # Service worker : jamais mis en cache par le navigateur
+  <Files "sw.js">
+    Header set Cache-Control "no-cache"
+    Header set Service-Worker-Allowed "./"
+  </Files>
+  # Workers de traitement d'image : OpenCV (embind) exige 'unsafe-eval' ; le worker ML
+  # (ONNX Runtime WASM) est traité de la même façon. Limité à ces workers isolés (pas de DOM),
+  # la page principale reste stricte.
+  <FilesMatch "^(cv|ml|orientation|uvdoc)-worker\.js$">
+    Header set Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self' https://huggingface.co https://*.hf.co"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/manifest+json application/wasm
+</IfModule>
